@@ -46,34 +46,39 @@ services:
       # nothing is sent to Greptime or any other
       # external analytics service.
       - GREPTIMEDB_STANDALONE__ENABLE_TELEMETRY=false
-    # user: "0:0" is DELIBERATE and required
-    # for first start: the wrapper below must
-    # generate the admin password in the TOS
-    # data folder and chown that folder to the
-    # nobody user (a TOS data folder created
-    # root-owned would otherwise be unwritable
-    # for the server); it then drops privileges
-    # with setpriv and the server itself runs
-    # as the unprivileged nobody user
-    # (uid 65534). This root-start reason is
-    # disclosed in the .lang and in the listing
-    # Remarks.
-    user: "0:0"
+    # user: "65534:65534" -- the server runs from the
+    # start as the unprivileged nobody user (uid
+    # 65534), the same user the -1 server ran as.
+    # No root privileges are used: the wrapper only
+    # generates the admin password in the TOS data
+    # folder and execs the server directly.
+    # The TOS data folder must be writable by uid
+    # 65534: on an upgrade from -1 it already is
+    # (the -1 wrapper chowned it to nobody); on a
+    # fresh install the review lab mounts the app
+    # folder writable by the app user (Label Studio
+    # -2 precedent: actual-budget #7 listed with
+    # user 1000:1000 and a whole-folder mount).
+    user: "65534:65534"
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
     # No credential or key is packaged. This
     # wrapper generates a random admin password
     # on first start, saves it in the TOS data
     # folder as admin-password.txt (mode 600),
     # derives users.txt from it on every start
     # for GreptimeDB's static_user_provider,
-    # chowns the data folder to nobody, and only
-    # then execs the server as that user. Log in
+    # and only then execs the server directly
+    # as the nobody user. Log in
     # as user "admin" with the password in
     # admin-password.txt; to change it, edit
     # that file and restart the app (see the
     # .lang, disclosed in all 26 languages).
     # GreptimeDB sends no data to any external
     # API or telemetry service in this
-    # configuration. Everything runs over plain
+    # configuration: anonymous usage telemetry
+    # is explicitly disabled (see the .lang).
+    # Everything runs over plain
     # HTTP without encryption -- trusted LAN
     # only, never expose it to the internet
     # (see the .lang).
@@ -89,8 +94,7 @@ services:
         fi
         printf 'admin=%s\n' "$(cat /greptimedb_data/admin-password.txt)" > /greptimedb_data/users.txt
         chmod 600 /greptimedb_data/users.txt
-        chown -R 65534:65534 /greptimedb_data
-        exec setpriv --reuid=65534 --regid=65534 --clear-groups /greptime/bin/greptime standalone start --http-addr=0.0.0.0:4000 --grpc-bind-addr=127.0.0.1:4001 --mysql-addr=127.0.0.1:4002 --postgres-addr=127.0.0.1:4003 --data-home=/greptimedb_data/db --user-provider=static_user_provider:file:/greptimedb_data/users.txt
+        exec /greptime/bin/greptime standalone start --http-addr=0.0.0.0:4000 --grpc-bind-addr=127.0.0.1:4001 --mysql-addr=127.0.0.1:4002 --postgres-addr=127.0.0.1:4003 --data-home=/greptimedb_data/db --user-provider=static_user_provider:file:/greptimedb_data/users.txt
     healthcheck:
       # HTTP probe of GreptimeDB's own /health
       # endpoint with the image's own curl: it
